@@ -91,6 +91,17 @@ textarea:focus-visible{outline:none;border-color:var(--accent)}
 .chips span{font-size:.85rem;border-radius:999px;padding:2px 10px;background:var(--card)}
 .chips .hit{color:var(--good);font-weight:700}
 .chips .miss{color:var(--muted)}
+.sections{display:flex;flex-direction:column;gap:12px;padding:20px 22px 22px}
+.sections button{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;background:var(--panel);color:var(--ink);box-shadow:inset 4px 0 0 var(--accent);padding:14px 18px}
+.sections button .name{font-family:var(--display);font-weight:800;font-size:1.25rem}
+.sections button .what{font-weight:400;font-size:.92rem;color:var(--muted)}
+.sections button .it{font-weight:400;font-style:italic;font-size:.82rem;line-height:1.45;color:var(--muted);padding:6px 0 2px;border-top:1px dashed var(--rule);margin-top:4px;width:100%}
+.sections button .n{font-size:.78rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.back{flex:none;min-height:0;padding:6px 0;background:none;color:var(--muted);font-weight:600;font-size:.9rem;text-decoration:underline;align-self:center}
+.answer-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.mic{flex:none;min-height:0;padding:6px 14px;border-radius:999px;font-size:.9rem;background:var(--panel);color:var(--ink);box-shadow:inset 0 0 0 2px var(--rule)}
+.mic.on{background:var(--again);color:var(--again-ink);box-shadow:none}
+.tip{font-size:.85rem;color:var(--muted);margin:0}
 .mine{background:var(--panel);border-radius:4px;padding:10px 12px;font-size:.95rem;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 </style><style>
 .said{font-family:var(--display);font-weight:700;color:var(--ink);font-size:clamp(1.3rem,5.4vw,1.75rem);line-height:1.25;margin:8px 0 0;text-wrap:balance;background:var(--card)}
@@ -114,7 +125,8 @@ textarea:focus-visible{outline:none;border-color:var(--accent)}
   <div class="bar" aria-hidden="true"><span id="bar"></span></div>
   <p class="intro">Cards from our Small Talk calls, updated after every call. Every sentence on these cards was really said in a call.</p>
   <main id="stage" aria-live="polite"></main>
-  <p class="hint" id="hint">Write your answer and tap “Check”. If it’s right, go to the next card. Stuck? Tap “Show me”.</p>
+  <button class="back" id="back" hidden>← Back to the three exercises</button>
+  <p class="hint" id="hint">Write your answer, or tap “Speak” and say it. Then tap “Check”. Stuck? Tap “Show me”.</p>
 </div>
 
 <script>
@@ -291,16 +303,45 @@ const CARDS = [
 
 const $ = s => document.querySelector(s);
 const stage = $("#stage");
-let queue = [], total = 0, done = 0, missed = new Set(), revealed = false, answer = "";
+let queue = [], total = 0, done = 0, missed = new Set(), revealed = false, answer = "", section = null, pending = [];
+const ROUND = 8;  // cards per round: 5-10 minutes, then "Done for today" (14/12/2026)
+const SECTIONS = [
+  {kind:"fix", name:"Fix it", what:"Sentences said in our calls: write them the right way.",
+   it:"Leggi una frase detta davvero in call, ma sbagliata. Riscrivila corretta (o dettala con Speak) e premi Check. Se non sai come fare, premi Show me: vedi la frase giusta e la regola."},
+  {kind:"pair", name:"Which one?", what:"Two words people mix up: explain the difference.",
+   it:"Due parole che si confondono spesso. Spiega in inglese la differenza tra le due, anche con un esempio della tua vita reale. Poi confronta la tua risposta con la spiegazione."},
+  {kind:"explain", name:"New words", what:"Words from our calls: explain them in English.",
+   it:"Parole nuove uscite in call. Spiega in inglese cosa vogliono dire, con parole tue o con un esempio. Non serve una definizione perfetta: conta che il significato sia giusto."}
+];
 
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
 function lessonsText(c){return c.kind==="fix" ? `Someone said this in call ${c.call}` : `From call ${c.call}`}
 function label(c){return c.kind==="pair" ? c.pair.join(" / ") : c.kind==="explain" ? c.word : c.tag}
 
+function menu(){
+  section = null; queue = []; pending = []; total = 0;
+  $("#count").textContent = ""; $("#bar").style.width = "0%";
+  $("#hint").hidden = true; $("#back").hidden = true;
+  const list = SECTIONS.map(s=>({...s, n:CARDS.filter(c=>c.kind===s.kind).length})).filter(s=>s.n);
+  stage.innerHTML = `<article class="card flip"><div class="card-top"><span class="tag">Choose an exercise</span></div>
+    <div class="sections">${list.map(s=>`<button data-kind="${s.kind}"><span class="name">${s.name}</span><span class="what">${s.what}</span><span class="it" lang="it">${s.it}</span><span class="n">${s.n} card${s.n===1?"":"s"}</span></button>`).join("")}</div></article>`;
+  stage.querySelectorAll("[data-kind]").forEach(b=>b.onclick=()=>{section=b.dataset.kind; pending=[]; nextRound(); window.scrollTo({top:0})});
+}
+
+// Newest call first; cards of the same call in random order.
+function ordered(){
+  const pool = shuffle(CARDS.filter(c=>c.kind===section));
+  return pool.sort((a,b)=>b.call-a.call);
+}
+function nextRound(){
+  if(!pending.length) pending = ordered();
+  start(pending.splice(0, ROUND).map(c=>c.id));
+}
 function start(ids){
-  const pool = ids ? CARDS.filter(c=>ids.includes(c.id)) : CARDS.slice();
-  queue = shuffle(pool); total = pool.length; done = 0; missed = new Set();
+  $("#back").hidden = false;
+  const pool = CARDS.filter(c=>ids.includes(c.id));
+  queue = ids.map(id=>pool.find(c=>c.id===id)); total = queue.length; done = 0; missed = new Set();
   render();
 }
 
@@ -314,16 +355,24 @@ function quickCheck(c, text){
     const bad = c.ban.filter(b=>t.includes(" "+b));
     const hits = c.need.map(g=>g.some(w=>t.includes(w)));
     if(bad.length) return {verdict:"wrong", feedback:`The old mistake is still there: “${bad[0]}”. Try again.`};
-    if(hits.every(Boolean)) return {verdict:"good", feedback:"Yes! That's the right form."};
-    return {verdict:"almost", feedback: hits.some(Boolean) ? "Getting there. One part still isn't right." : "Not yet. Look at the tag on the card: that's where the mistake is."};
+    if(hits.every(Boolean)) return {verdict:"good", feedback:"Yes! That's the right form.", tip:tipFor(c,t)};
+    if(hits.some(Boolean)) return {verdict:"good", feedback:"Good, the mistake on this card is gone.", tip:`Also check: “${c.right}”`};
+    return {verdict:"almost", feedback:"Not yet. Look at the tag on the card: that's where the mistake is."};
   }
   const k = c.keys, names = c.names || k.names;
   const hits = k.ideas.map(g=>g.some(w=>t.includes(w)));
   const n = hits.filter(Boolean).length;
-  const ok = k.all ? hits.every(Boolean) : n >= k.need;
+  // The meaning counts, not the grammar: one key idea is enough (both words for "Which one?" cards that need it).
+  const ok = k.all ? hits.every(Boolean) : n >= 1;
   return {verdict: ok?"good":n?"almost":"wrong",
     feedback: ok ? "Great, you got the key ideas!" : n ? (k.all ? "Good start! Now explain the other word too." : "You're close. Add one more detail.") : "I can't find the key ideas. Try an example from your life.",
-    chips: names.map((name,i)=>({name, hit:hits[i]}))};
+    chips: names.map((name,i)=>({name, hit:hits[i]})),
+    tip: ok && c.kind==="explain" ? `One way to say it: ${c.def.replace(/\s*In Italian:.*$/i,"")}` : ""};
+}
+// Small tip when the sentence passes but is not exactly the model one
+function tipFor(c, t){
+  const same = x => x && norm(x).trim() === t.trim();
+  return same(c.right) || (c.alt && same(c.alt.replace(/^Also right:\s*/i,""))) ? "" : `Also check: “${c.right}”`;
 }
 
 const VERDICT = {good:"✓ Yes, that's it!", almost:"≈ Almost there", wrong:"✗ Not quite"};
@@ -332,6 +381,7 @@ function feedbackHTML(r){
     <p class="verdict">${VERDICT[r.verdict]}</p>
     <p>${esc(r.feedback)}</p>
     ${r.corrected?`<p class="fix">Better: ${esc(r.corrected)}</p>`:""}
+    ${r.tip?`<p class="tip">💡 ${esc(r.tip)}</p>`:""}
     ${r.chips?`<div class="chips">${r.chips.map(x=>`<span class="${x.hit?"hit":"miss"}">${x.hit?"✓":"○"} ${esc(x.name)}</span>`).join("")}</div>`:""}
     
   </div>`;
@@ -376,7 +426,7 @@ function front(c){
       <ul class="starters">${c.starters.map(s=>`<li>${esc(s)}</li>`).join("")}</ul>`;
   }
   return `<div class="face">${head}
-    <label for="answer" class="label">Your answer</label>
+    <div class="answer-head"><label for="answer" class="label">Your answer</label>${MIC?`<button type="button" class="mic" id="mic">🎤 Speak</button>`:""}</div>
     <textarea id="answer" placeholder="Write in English…" autocomplete="off" spellcheck="false"></textarea>
     <div id="feedback" aria-live="polite"></div>
   </div>`;
@@ -410,15 +460,38 @@ function render(){
   $("#bar").style.width = (total? done/total*100 : 0) + "%";
   if(!queue.length) return finish();
   const c = queue[0]; revealed = false; answer = "";
-  const kindName = {fix:"Fix it", pair:"Which one?", explain:"Explain it"}[c.kind];
+  const kindName = {fix:"Fix it", pair:"Which one?", explain:"New words"}[c.kind];
   stage.innerHTML = `<article class="card flip">
       <div class="card-top"><span class="tag">${kindName} · ${esc(c.tag)}</span><span class="tag">${queue.length} left</span></div>
       ${front(c)}
     </article>
     <div class="actions" style="margin-top:16px"><button class="ghost" id="show">Show me</button><button class="primary" id="check">Check</button></div>`;
   $("#hint").hidden = false;
-  $("#show").onclick = ()=>{ answer = $("#answer").value.trim(); reveal(); };
-  $("#check").onclick = check;
+  $("#show").onclick = ()=>{ stopMic(); answer = $("#answer").value.trim(); reveal(); };
+  $("#check").onclick = ()=>{ stopMic(); check(); };
+  if(MIC) $("#mic").onclick = toggleMic;
+}
+
+// Dictation: the browser turns speech into text in the box, the student can fix it by hand.
+const MIC = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+let rec = null;
+function stopMic(){ if(rec){ try{rec.stop()}catch(e){} } }
+function toggleMic(){
+  if(rec){ stopMic(); return; }
+  const box = $("#answer"), btn = $("#mic"), before = box.value.trim();
+  try{ rec = new MIC(); }catch(e){ btn.hidden = true; return; }
+  rec.lang = "en-GB"; rec.interimResults = true; rec.continuous = true;
+  let said = "";
+  rec.onresult = ev=>{
+    let fin = "", tmp = "";
+    for(let i=0;i<ev.results.length;i++){ const r=ev.results[i]; (r.isFinal? fin += r[0].transcript : tmp += r[0].transcript); }
+    said = (fin + tmp).trim();
+    box.value = (before ? before + " " : "") + said;
+  };
+  rec.onerror = ev=>{ if(ev.error==="not-allowed"||ev.error==="service-not-allowed"){ $("#feedback").innerHTML = feedbackHTML({verdict:"almost", feedback:"The microphone is blocked here. You can use the mic on your keyboard, or write."}); } };
+  rec.onend = ()=>{ rec = null; const b=$("#mic"); if(b){ b.classList.remove("on"); b.textContent = "🎤 Speak"; } box.focus(); };
+  btn.classList.add("on"); btn.textContent = "■ Stop";
+  try{ rec.start(); }catch(e){ rec = null; btn.classList.remove("on"); btn.textContent = "🎤 Speak"; }
 }
 
 function reveal(){
@@ -430,31 +503,38 @@ function reveal(){
     `<button class="again" id="again">Not yet, again</button><button class="primary" id="got">Yes, I got it</button>`;
   $("#hint").hidden = true;
   $("#got").onclick = ()=>{queue.shift(); done++; render(); window.scrollTo({top:0})};
-  $("#again").onclick = ()=>{const x=queue.shift(); missed.add(x.id); queue.splice(Math.min(2,queue.length),0,x); render(); window.scrollTo({top:0})};
+  $("#again").onclick = ()=>{const x=queue.shift(); if(missed.has(x.id)){done++;} else {missed.add(x.id); queue.push(x);} render(); window.scrollTo({top:0})};
 }
 
 function finish(){
   const tricky = [...missed];
+  const name = SECTIONS.find(x=>x.kind===section).name;
+  const left = pending.length;
   $("#hint").hidden = true;
-  stage.innerHTML = `<article class="card done flip"><div class="card-top"><span class="tag">finished</span></div>
+  stage.innerHTML = `<article class="card done flip"><div class="card-top"><span class="tag">done for today</span></div>
     <div class="face"><h2 class="word">Well done!</h2>
-    <p class="task">You went through all ${total} cards.</p>
-    ${tricky.length?`<p class="def">Still tricky today: <b>${tricky.map(id=>esc(label(CARDS.find(x=>x.id===id)))).join(", ")}</b>.</p>`:`<p class="def">No repeats at all. Perfect round!</p>`}
+    <p class="task">You did ${total} “${name}” card${total===1?"":"s"}. That's enough for today, but you can keep going.</p>
+    ${tricky.length?`<p class="def">Still tricky: <b>${tricky.map(id=>esc(label(CARDS.find(x=>x.id===id)))).join(", ")}</b>.</p>`:""}
     <div class="spacer"></div></div></article>
     <div class="actions" style="margin-top:16px">
-      ${tricky.length?`<button class="primary" id="tricky">Practise the tricky ones</button>`:""}
-      <button class="${tricky.length?"ghost":"primary"}" id="all">Start again</button>
-    </div>`;
-  $("#all").onclick = ()=>start();
+      <button class="primary" id="more">${left?`${Math.min(ROUND,left)} more cards`:"Start again"}</button>
+      ${tricky.length?`<button class="ghost" id="tricky">Practise the tricky ones</button>`:""}
+    </div>
+    <div class="actions" style="margin-top:12px"><button class="ghost" id="other">Try another exercise</button></div>`;
+  $("#back").hidden = true;
+  $("#more").onclick = ()=>{ nextRound(); window.scrollTo({top:0}); };
+  $("#other").onclick = ()=>{ menu(); window.scrollTo({top:0}); };
   if(tricky.length) $("#tricky").onclick = ()=>start(tricky);
 }
+
+$("#back").onclick = ()=>{ stopMic(); menu(); window.scrollTo({top:0}); };
 
 document.addEventListener("keydown",e=>{
   if(["BUTTON","TEXTAREA"].includes(e.target.tagName)) return;
   if(e.key===" "||e.key==="Enter"){ if(!revealed && queue.length){e.preventDefault();answer="";reveal()} }
 });
 
-start();
+menu();
 </script>
 
 <script src="track.js" defer></script>
